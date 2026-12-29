@@ -42,21 +42,25 @@ jobs:
 
     steps:
       - name: Install SSH Client
-        uses: webfactory/ssh-agent@v0.7.0
+        # webfactory/ssh-agent v0.7.0
+        uses: webfactory/ssh-agent@836c84ec59a0e7bc0eabc79988384eb567561ee2
         with:
           ssh-private-key: |
             ${{ secrets.OTTEHR_PRIVATE_SSH_KEY }}
             ${{ secrets.BUMP_VERSION }}
 
-      - uses: actions/checkout@v3
+      # actions/checkout v3
+      - uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26
         with:
           ssh-key: ${{ secrets.BUMP_VERSION }}
       - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v2
+        # actions/setup-node v2
+        uses: actions/setup-node@7c12f8017d5436eb855f1ed4399f037a36fbd9e8
         with:
           node-version: ${{ matrix.node-version }}
 
-      - uses: pnpm/action-setup@v2
+      # pnpm/action-setup v2.4.1
+      - uses: pnpm/action-setup@eae0cfeb286e66ffb5155f1a79b90583a127a68b
         with:
           version: 8
 
@@ -70,11 +74,9 @@ jobs:
         run: vercel build --token=${{ secrets.VERCEL_TOKEN }} --scope=ottehr --cwd=packages/app
 
       - name: Create secrets file from github secrets
-        id: create-json
-        uses: jsdaniell/create-json@v1.2.2
-        with:
-          name: 'secrets.json'
-          json: ${{ secrets.OTTEHR_SECRETS_JSON }}
+        env:
+          OTTEHR_SECRETS_JSON: ${{ secrets.OTTEHR_SECRETS_JSON }}
+        run: printf '%s' "$OTTEHR_SECRETS_JSON" > secrets.json
 
       - name: Move env file into .env folder
         run: mkdir -p ${{ env.ZAMBDAS_LOCATION }}/.env/ && mv secrets.json ${{ env.ZAMBDAS_LOCATION }}/.env/${{ github.event.inputs.environment }}.json
@@ -91,16 +93,15 @@ jobs:
 
       - name: Push increased version if input dictates.
         if: ${{ github.event.inputs.incrementVersion == 'true' }}
-        uses: ad-m/github-push-action@master
+        # ad-m/github-push-action v0.8.0
+        uses: ad-m/github-push-action@d91a481090679876dfc4178fef17f286781251df
         with:
           ssh: true
           branch: ${{ github.ref }}
 
       - name: Get Version Number from package.json for build notifications.
         id: package-version
-        uses: martinbeentjes/npm-get-version-action@v1.3.1
-        with:
-          path: ${{ env.PACKAGE_LOCATION }}
+        run: echo "current-version=$(jq -r '.version' ${{ env.PACKAGE_LOCATION }}/package.json)" >> "$GITHUB_OUTPUT"
 
       - name: Install dependencies
         run: pnpm install
@@ -116,7 +117,8 @@ jobs:
 
       - name: Notify Slack
         if: always()
-        uses: edge/simple-slack-notify@v1.1.2
+        # edge/simple-slack-notify v1.1.2
+        uses: edge/simple-slack-notify@d841831738af1d83ecc27186e722322145c21488
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           BRANCH: ${{ github.ref }}
