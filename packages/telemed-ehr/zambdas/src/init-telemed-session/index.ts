@@ -11,13 +11,11 @@ import { createVideoRoom } from './video-room-creation';
 
 export const index = async (input: ZambdaInput): Promise<APIGatewayProxyResult> => {
   try {
-    console.log(`Input: ${JSON.stringify(input)}`);
     console.log('Validating input');
     const { appointmentId, secrets, userId } = validateRequestParameters(input);
 
     console.log('Getting token');
     const token = await getAuth0Token(secrets);
-    console.log('token', token);
 
     const fhirClient = createFhirClient(token, secrets);
 
@@ -43,7 +41,7 @@ export const index = async (input: ZambdaInput): Promise<APIGatewayProxyResult> 
     console.log(`Getting video room token`);
     const userToken: string = input.headers.Authorization.replace('Bearer ', '');
     const videoToken = await execGetVideoRoomTokenRequest(secrets, encounterResource.id, userToken);
-    console.log(`Video room token received: ${videoToken}. Sending response to client`);
+    console.log('Video room token received. Sending response to client');
 
     const output: InitTelemedSessionResponse = {
       videoToken,

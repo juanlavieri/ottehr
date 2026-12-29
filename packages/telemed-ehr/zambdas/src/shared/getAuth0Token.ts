@@ -16,7 +16,6 @@ export async function getAuth0Token(secrets: Secrets | null, type = 'regular'): 
     throw Error('unknown m2m token type');
   }
   const AUTH0_AUDIENCE = getSecret(SecretsKeys.AUTH0_AUDIENCE, secrets);
-  console.log(AUTH0_AUDIENCE, AUTH0_CLIENT, AUTH0_SECRET);
 
   return await fetch(AUTH0_ENDPOINT, {
     method: 'POST',
