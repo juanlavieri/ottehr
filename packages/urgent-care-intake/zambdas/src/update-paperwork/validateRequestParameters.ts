@@ -2,6 +2,7 @@ import { Questionnaire } from 'fhir/r4';
 import { PaperworkResponse, UpdatePaperworkInput } from '.';
 import { questionnaireItemToInputType } from '../get-paperwork';
 import { emailRegex, phoneRegex, zipRegex } from '../shared';
+import { cardFileTypes, parseCardZ3URL } from '../shared/helpers';
 import { dateRegex } from '../shared/validation';
 import { ZambdaInput, parseFiletype } from 'ottehr-utils';
 
@@ -172,18 +173,19 @@ export function validateUpdatePaperworkParams(input: ZambdaInput, questionnaire:
     isConsentFormsComplete(paperwork);
 
   // Validate photo uploads file type. PDF only supports JPEG and PNG.
-  const cardsArr = [
-    files?.['insurance-card-front']?.z3Url,
-    files?.['insurance-card-back']?.z3Url,
-    files?.['id-front']?.z3Url,
-    files?.['id-back']?.z3Url,
-  ];
-
-  cardsArr.forEach((cardUrl) => {
-    const fileType = cardUrl && parseFiletype(cardUrl);
-    if (fileType && fileType !== 'png' && fileType !== 'jpg' && fileType !== 'jpeg') {
+  cardFileTypes.forEach((cardFileType) => {
+    const cardUrl = files?.[cardFileType]?.z3Url;
+    if (!cardUrl) {
+      return;
+    }
+    if (typeof cardUrl !== 'string') {
+      throw new Error(`Invalid ${cardFileType} file url`);
+    }
+    const fileType = parseFiletype(cardUrl);
+    if (fileType !== 'png' && fileType !== 'jpg' && fileType !== 'jpeg') {
       throw new Error('Unsupported file type. File type must be one of: "png", "jpg", "jpeg"');
     }
+    parseCardZ3URL(cardUrl, cardFileType, input.secrets);
   });
 
   let ipAddress = '';

@@ -15,7 +15,7 @@ import { getAccessToken } from '../shared';
 import { getUser, userHasAccessToPatient } from '../shared/auth';
 import { getAppointmentResource, getQuestionnaireResponse, getRecentQuestionnaireResponse } from '../shared/fhir';
 import { getEncounterForAppointment } from '../shared/getEncounterDetails';
-import { createFhirClient } from '../shared/helpers';
+import { CardZ3Object, createFhirClient, isCardFileType, parseCardZ3URLForPatient } from '../shared/helpers';
 import { FileURLs, FormItemType, PaperworkPage, Question, QuestionOperator, VisitType } from '../types';
 import { validateRequestParameters } from './validateRequestParameters';
 import { Secrets, ZambdaInput, topLevelCatch } from 'ottehr-utils';
@@ -381,6 +381,7 @@ export const index = async (input: ZambdaInput): Promise<APIGatewayProxyResult> 
       fileQuestionIDs,
       docTypes,
       fhirClient,
+      secrets,
     );
 
     console.log('building get paperwork response');
@@ -452,13 +453,12 @@ async function updateQuestionnaireResponseItems(
   return responses;
 }
 
-async function getPresignedURLsfromDocRefURLs(
+export async function getPresignedURLsfromDocRefURLs(
   patientID: string,
   fileQuestionIDs: string[],
   docTypes: string[],
   fhirClient: FhirClient,
-  // z3Client: Z3Client,
-  // projectAPI: string
+  secrets: Secrets | null,
 ): Promise<FileURLs | undefined> {
   const docRefResources = await fhirClient.searchResources<DocumentReference>({
     resourceType: 'DocumentReference',
@@ -489,16 +489,22 @@ async function getPresignedURLsfromDocRefURLs(
     // Get Z3 URLs and presigned URLS for each id
     for (const id of fileQuestionIDs) {
       const z3URL = docRefTemp?.content.find((content) => content.attachment.title === id)?.attachment.url;
-      if (z3URL) {
-        presignedUrlObj[id] = { z3Url: z3URL, presignedUrl: await getPresignedURL(z3URL) };
+      if (!z3URL || !isCardFileType(id)) {
+        continue;
       }
+      let card: CardZ3Object;
+      try {
+        card = parseCardZ3URLForPatient(z3URL, id, patientID, secrets);
+      } catch {
+        console.log(`skipping ${id} file with an unrecognized url on DocumentReference ${docRefTemp?.id}`);
+        continue;
+      }
+      presignedUrlObj[id] = { z3Url: card.url, presignedUrl: await getPresignedURL(card.url) };
     }
   }
 
   async function getPresignedURL(url: string): Promise<string> {
     console.log('getting presigned url');
-    // const { bucket, object } = getBucketAndObjectFromZ3URL(url, projectAPI);
-    // const presignedUrl = (await z3Client.createPresignedUrl(bucket, object)).signedUrl;
     const presignedURLRequest = await fetch(url, {
       method: 'POST',
       headers: {
