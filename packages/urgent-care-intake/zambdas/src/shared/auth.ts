@@ -2,6 +2,21 @@ import { FhirClient, User } from '@zapehr/sdk';
 import { Patient, Person, RelatedPerson, Resource } from 'fhir/r4';
 import { createAppClient } from './helpers';
 import { PRIVATE_EXTENSION_BASE_URL, Secrets, SecretsKeys, getAuth0Token } from 'ottehr-utils';
+import { RoleType } from './rolesUtils';
+
+const STAFF_ROLES: string[] = [
+  RoleType.Administrator,
+  RoleType.Manager,
+  RoleType.Staff,
+  RoleType.Provider,
+  RoleType.FrontDesk,
+];
+
+// The project API returns the user's roles from getMe, but the SDK's User type does not declare them
+export function userIsStaff(user: User): boolean {
+  const roles = (user as User & { roles?: { name?: string }[] }).roles ?? [];
+  return roles.some((role) => role.name !== undefined && STAFF_ROLES.includes(role.name));
+}
 
 // Return true if a new user
 export async function createUserResourcesForPatient(
