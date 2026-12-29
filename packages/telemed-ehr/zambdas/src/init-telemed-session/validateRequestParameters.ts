@@ -3,24 +3,26 @@ import { ZambdaInput } from '../types';
 
 export function validateRequestParameters(
   input: ZambdaInput,
-): InitTelemedSessionRequestParams & Pick<ZambdaInput, 'secrets'> {
+): Pick<InitTelemedSessionRequestParams, 'appointmentId'> & Pick<ZambdaInput, 'secrets'> & { userToken: string } {
   if (!input.body) {
     throw new Error('No request body provided');
   }
 
-  const { appointmentId, userId } = JSON.parse(input.body);
+  const userToken = input.headers?.Authorization?.replace('Bearer ', '');
+  if (!userToken) {
+    throw new Error('No caller authorization provided');
+  }
+
+  // The clinician is always the signed-in caller; any userId in the body is ignored.
+  const { appointmentId } = JSON.parse(input.body);
 
   if (appointmentId === undefined) {
     throw new Error('These fields are required: "appointmentId"');
   }
 
-  if (userId === undefined) {
-    throw new Error('These fields are required: "userName"');
-  }
-
   return {
     appointmentId: appointmentId,
-    userId: userId,
+    userToken,
     secrets: input.secrets,
   };
 }

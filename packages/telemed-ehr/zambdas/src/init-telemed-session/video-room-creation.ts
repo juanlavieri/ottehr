@@ -1,11 +1,10 @@
-import { AppClient, FhirClient, User } from '@zapehr/sdk';
-import { Appointment, Encounter, RelatedPerson } from 'fhir/r4';
+import { FhirClient } from '@zapehr/sdk';
+import { Appointment, Encounter, Practitioner, RelatedPerson } from 'fhir/r4';
 import { DateTime } from 'luxon';
 import { SecretsKeys, getAuth0Token, getSecret } from '../shared';
 import { getPatientFromAppointment } from '../shared/appointment/helpers';
 import { getVideoRoomResourceExtension } from '../shared/helpers';
 import { getRelatedPersonForPatient } from '../shared/patients';
-import { getPractitionerResourceForUser } from '../shared/practitioners';
 import { CreateTelemedVideoRoomResponse } from '../shared/types/telemed/video-room.types';
 import { Secrets } from '../types';
 
@@ -13,21 +12,24 @@ export const createVideoRoom = async (
   appointment: Appointment,
   currentVideoEncounter: Encounter,
   fhirClient: FhirClient,
-  userId: User['id'],
+  practitioner: Practitioner,
   secrets: Secrets | null,
-  appClient: AppClient,
 ): Promise<CreateTelemedVideoRoomResponse['encounter']> => {
   const patientId = getPatientFromAppointment(appointment);
   if (!patientId) {
     throw new Error(`Pateint id not defined on appointment ${appointment.id}`);
   }
+  if (!practitioner.id) {
+    throw new Error('Practitioner id is not defined');
+  }
   const relatedPerson = await getRelatedPersonForPatient(patientId, fhirClient);
 
-  const practitioner = await getPractitionerResourceForUser(userId, fhirClient, appClient);
-
-  const updatedEncounter = updateVideoRoomEncounter(currentVideoEncounter, practitioner.id!, relatedPerson);
+  const updatedEncounter = updateVideoRoomEncounter(currentVideoEncounter, practitioner.id, relatedPerson);
   const videoRoomEncounterResource = await execCreateVideoRoomRequest(secrets, updatedEncounter);
 
+  if (videoRoomEncounterResource?.id !== currentVideoEncounter.id) {
+    throw new Error(`Video room was created for an unexpected encounter ${videoRoomEncounterResource?.id}`);
+  }
   return videoRoomEncounterResource as CreateTelemedVideoRoomResponse['encounter'];
 };
 
