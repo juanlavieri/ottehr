@@ -1,7 +1,7 @@
 import { APIGatewayProxyResult } from 'aws-lambda';
 import { validateUpdatePaperworkParams } from './validateRequestParameters';
 import { FileURLs, PatientEthnicity, PatientEthnicityCode, PatientRace, PatientRaceCode } from '../types';
-import { createFhirClient } from '../shared/helpers';
+import { CardFileType, createFhirClient, parseCardZ3URLForPatient } from '../shared/helpers';
 import {
   createCardsDocumentReference,
   getAppointmentResource,
@@ -90,7 +90,7 @@ export const index = async (input: ZambdaInput): Promise<APIGatewayProxyResult> 
     console.log(`paperworkComplete ${paperworkComplete}`);
 
     console.log('Creating DocumentReferences for cards');
-    await createCardsResourcesAndPDFs(files, patientID, appointmentID, nowISO, fhirClient);
+    await createCardsResourcesAndPDFs(files, patientID, appointmentID, nowISO, fhirClient, secrets);
 
     console.log(
       `Searching for QuestionnaireResponses for Questionnaire with ID ${questionnaire.id} and Encounter with ID ${encounter.id}`,
@@ -685,10 +685,16 @@ async function createCardsResourcesAndPDFs(
   appointmentID: string,
   dateCreated: string,
   fhirClient: FhirClient,
+  secrets: Secrets | null,
 ): Promise<void> {
+  const cardUrl = (fileType: CardFileType): string | undefined => {
+    const z3Url = files?.[fileType]?.z3Url;
+    return z3Url ? parseCardZ3URLForPatient(z3Url, fileType, patientID, secrets).url : undefined;
+  };
+
   console.log('reviewing insurance cards');
-  const insuranceCardFrontUrl = files?.['insurance-card-front']?.z3Url;
-  const insuranceCardBackUrl = files?.['insurance-card-back']?.z3Url;
+  const insuranceCardFrontUrl = cardUrl('insurance-card-front');
+  const insuranceCardBackUrl = cardUrl('insurance-card-back');
   const insuranceCardCode = '64290-0';
 
   // Update insurance cards DocumentReferences
@@ -727,8 +733,8 @@ async function createCardsResourcesAndPDFs(
   );
 
   console.log('reviewing photo id cards');
-  const photoIdCardFrontUrl = files?.['id-front']?.z3Url;
-  const photoIdCardBackUrl = files?.['id-back']?.z3Url;
+  const photoIdCardFrontUrl = cardUrl('id-front');
+  const photoIdCardBackUrl = cardUrl('id-back');
   const photoIdCardCode = '55188-7';
 
   // Update photo ID cards DocumentReferences
