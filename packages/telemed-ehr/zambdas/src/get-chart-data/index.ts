@@ -12,7 +12,6 @@ let m2mtoken: string;
 
 export const index = async (input: ZambdaInput): Promise<APIGatewayProxyResult> => {
   try {
-    console.log(`Input: ${JSON.stringify(input)}`);
     console.log('Validating input');
     const { encounterId, secrets } = validateRequestParameters(input);
 
@@ -23,7 +22,6 @@ export const index = async (input: ZambdaInput): Promise<APIGatewayProxyResult> 
     } else {
       console.log('already have a token, no need to update');
     }
-    console.debug('token (sans signature)', m2mtoken.substring(0, m2mtoken.lastIndexOf('.')));
 
     const fhirClient = createFhirClient(m2mtoken, secrets);
 
