@@ -1,8 +1,15 @@
 import { BatchInputDeleteRequest } from '@zapehr/sdk';
 import { APIGatewayProxyResult } from 'aws-lambda';
 
-import { getAuth0Token as getM2MClientToken, getPatientEncounter } from '../shared';
-import { createFhirClient } from '../shared/helpers';
+import { getAuth0Token as getM2MClientToken } from '../shared';
+import {
+  ChartAccessDeniedError,
+  ChartResourceType,
+  getAuthorizedChartEncounter,
+  getEncounterChartResourceIds,
+  getUserToken,
+} from '../shared/chart-data-access';
+import { createAppClient, createFhirClient } from '../shared/helpers';
 import { ZambdaInput } from '../types';
 import { deleteResourceRequest } from './helpers';
 import { validateRequestParameters } from './validateRequestParameters';
@@ -38,57 +45,56 @@ export const index = async (input: ZambdaInput): Promise<APIGatewayProxyResult> 
 
     const fhirClient = createFhirClient(m2mtoken, secrets);
 
-    // 0. get encounter
-    console.log(`Getting encounter ${encounterId}`);
-    const patientEncounter = await getPatientEncounter(encounterId, fhirClient);
-    const encounter = patientEncounter.encounter;
-    if (encounter === undefined) throw new Error(`Encounter with ID ${encounterId} must exist... `);
-    console.log(`Got encounter with id ${encounter.id}`);
+    // 0. get encounter and patient the caller is authorized to chart
+    console.log(`Authorizing access to encounter ${encounterId}`);
+    const userAppClient = createAppClient(getUserToken(input), secrets);
+    const authorized = await getAuthorizedChartEncounter(encounterId, fhirClient, userAppClient);
+    const patient = authorized.patient;
+    console.log(`Got encounter with id ${authorized.encounterId} for patient ${patient.id}`);
 
-    // 1. get patient from encounter
-    const patient = patientEncounter.patient;
-    if (patient === undefined) throw new Error(`Encounter  ${encounter.id} must be associated with a patient... `);
-    console.log(`Got patient with id ${patient.id}`);
+    const resourcesToDelete: { resourceType: ChartResourceType; resourceId: string | undefined }[] = [];
 
-    const deleteRequests: BatchInputDeleteRequest[] = [];
-
-    // 2. delete  Medical Condition associated with chief complaint
+    // 1. delete Medical Condition associated with chief complaint
     if (chiefComplaint) {
-      deleteRequests.push(deleteResourceRequest('Condition', chiefComplaint.resourceId!));
+      resourcesToDelete.push({ resourceType: 'Condition', resourceId: chiefComplaint.resourceId });
     }
     if (ros) {
-      deleteRequests.push(deleteResourceRequest('Condition', ros.resourceId!));
+      resourcesToDelete.push({ resourceType: 'Condition', resourceId: ros.resourceId });
     }
 
-    // 3. delete Medical Conditions
+    // 2. delete Medical Conditions
     conditions?.forEach((element) => {
-      deleteRequests.push(deleteResourceRequest('Condition', element.resourceId!));
+      resourcesToDelete.push({ resourceType: 'Condition', resourceId: element.resourceId });
     });
 
-    // 4. delete Current Medications
+    // 3. delete Current Medications
     medications?.forEach((element) => {
-      deleteRequests.push(deleteResourceRequest('MedicationAdministration', element.resourceId!));
+      resourcesToDelete.push({ resourceType: 'MedicationAdministration', resourceId: element.resourceId });
     });
 
-    // 5. delete Allergies
+    // 4. delete Allergies
     allergies?.forEach((element) => {
-      deleteRequests.push(deleteResourceRequest('AllergyIntolerance', element.resourceId!));
+      resourcesToDelete.push({ resourceType: 'AllergyIntolerance', resourceId: element.resourceId });
     });
 
     if (proceduresNote) {
-      deleteRequests.push(deleteResourceRequest('Procedure', proceduresNote.resourceId!));
+      resourcesToDelete.push({ resourceType: 'Procedure', resourceId: proceduresNote.resourceId });
     }
 
-    // 6. delete Procedures
+    // 5. delete Procedures
     procedures?.forEach((element) => {
-      deleteRequests.push(deleteResourceRequest('Procedure', element.resourceId!));
+      resourcesToDelete.push({ resourceType: 'Procedure', resourceId: element.resourceId });
     });
 
-    // 7. delete Observations
+    // 6. delete Observations
     if (observations) {
-      deleteRequests.push(deleteResourceRequest('Observation', observations.resourceId!));
-      console.log('AAAAAA', deleteRequests);
+      resourcesToDelete.push({ resourceType: 'Observation', resourceId: observations.resourceId });
     }
+
+    const encounterResourceIds = await getEncounterChartResourceIds(resourcesToDelete, authorized, fhirClient);
+    const deleteRequests: BatchInputDeleteRequest[] = resourcesToDelete.map(({ resourceType, resourceId }) =>
+      deleteResourceRequest(resourceType, resourceId, encounterResourceIds),
+    );
 
     console.log('Starting a transaction update of chart data...');
     await fhirClient.transactionRequest({
@@ -104,6 +110,9 @@ export const index = async (input: ZambdaInput): Promise<APIGatewayProxyResult> 
     };
   } catch (error) {
     console.log(error);
+    if (error instanceof ChartAccessDeniedError) {
+      return { body: JSON.stringify({ message: error.message }), statusCode: 403 };
+    }
     return {
       body: JSON.stringify({ message: 'Error deleting encounter data' }),
       statusCode: 500,

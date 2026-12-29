@@ -1,12 +1,27 @@
 import { BatchInputPostRequest, BatchInputPutRequest } from '@zapehr/sdk';
 import { Bundle, FhirResource } from 'fhir/r4';
 import { ChartDataFields, SaveChartDataResponse, mapResourceToChartDataFields } from 'ehr-utils';
+import { ChartResourceIds } from '../shared/chart-data-access';
 
-export function saveOrUpdateResourceRequest(resource: FhirResource): BatchInputPutRequest | BatchInputPostRequest {
+/**
+ * Client-supplied ids are only honoured when they were verified to belong to the encounter being charted;
+ * anything else is saved as a new resource so it cannot overwrite another chart's data.
+ */
+export function saveOrUpdateResourceRequest(
+  resource: FhirResource,
+  encounterResourceIds: ChartResourceIds,
+): BatchInputPutRequest | BatchInputPostRequest {
+  if (resource.id !== undefined && encounterResourceIds.has(resource.resourceType, resource.id)) {
+    return {
+      method: 'PUT',
+      url: `/${resource.resourceType}/${resource.id}`,
+      resource,
+    };
+  }
   return {
-    method: resource.id === undefined ? 'POST' : 'PUT',
-    url: resource.id === undefined ? `/${resource.resourceType}` : `/${resource.resourceType}/${resource.id}`,
-    resource: resource,
+    method: 'POST',
+    url: `/${resource.resourceType}`,
+    resource: { ...resource, id: undefined },
   };
 }
 

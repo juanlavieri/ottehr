@@ -12,8 +12,16 @@ import {
   makeProcedureResource,
 } from 'ehr-utils';
 import { examCardsMap, examFieldsMap } from 'ehr-utils/lib/types/api/chart-data/exam-fields-map';
-import { getAuth0Token as getM2MClientToken, getPatientEncounter } from '../shared';
-import { createFhirClient } from '../shared/helpers';
+import { FhirResource } from 'fhir/r4';
+import { getAuth0Token as getM2MClientToken } from '../shared';
+import {
+  ChartAccessDeniedError,
+  ChartResourceType,
+  getAuthorizedChartEncounter,
+  getEncounterChartResourceIds,
+  getUserToken,
+} from '../shared/chart-data-access';
+import { createAppClient, createFhirClient } from '../shared/helpers';
 import { ZambdaInput } from '../types';
 import { saveOrUpdateResourceRequest, validateBundleAndExtractSavedChartData } from './helpers';
 import { validateRequestParameters } from './validateRequestParameters';
@@ -50,75 +58,55 @@ export const index = async (input: ZambdaInput): Promise<APIGatewayProxyResult> 
 
     const fhirClient = createFhirClient(m2mtoken, secrets);
 
-    // get encounter
-    console.log(`Getting encounter ${encounterId}`);
-    const { encounter, patient } = await getPatientEncounter(encounterId, fhirClient);
-    if (encounter === undefined) throw new Error(`Encounter with ID ${encounterId} must exist... `);
-    console.log(`Got encounter with id ${encounter.id}`);
+    console.log(`Authorizing access to encounter ${encounterId}`);
+    const userAppClient = createAppClient(getUserToken(input), secrets);
+    const authorized = await getAuthorizedChartEncounter(encounterId, fhirClient, userAppClient);
+    const patientId = authorized.patientId;
+    console.log(`Got encounter with id ${authorized.encounterId} for patient ${patientId}`);
 
-    // validate that patient from encounter exists
-    if (patient?.id === undefined) throw new Error(`Encounter ${encounter.id} must be associated with a patient... `);
-    console.log(`Got patient with id ${patient.id}`);
-
-    const saveOrUpdateRequests: (BatchInputPostRequest | BatchInputPutRequest)[] = [];
+    const chartResources: FhirResource[] = [];
 
     if (chiefComplaint) {
       // convert cheif complaint Medical Conditions to Conditions preserve FHIR resource ID, add to encounter
-      saveOrUpdateRequests.push(
-        saveOrUpdateResourceRequest(makeConditionResource(encounterId, patient.id, chiefComplaint, 'chief-complaint')),
-      );
+      chartResources.push(makeConditionResource(authorized.encounterId, patientId, chiefComplaint, 'chief-complaint'));
     }
 
     if (ros) {
       // convert ROS to Conditions preserve FHIR resource ID, add to encounter
-      saveOrUpdateRequests.push(
-        saveOrUpdateResourceRequest(makeConditionResource(encounterId, patient.id, ros, 'ros')),
-      );
+      chartResources.push(makeConditionResource(authorized.encounterId, patientId, ros, 'ros'));
     }
 
     // convert Medical Conditions [] to Conditions [] and preserve FHIR resource IDs
     conditions?.forEach((condition) => {
-      saveOrUpdateRequests.push(
-        saveOrUpdateResourceRequest(makeConditionResource(encounterId, patient.id!, condition, 'medical-condition')),
-      );
+      chartResources.push(makeConditionResource(authorized.encounterId, patientId, condition, 'medical-condition'));
     });
 
     // convert Medications [] to MeicationStatement+Medication [] and preserve FHIR resource IDs
     medications?.forEach((medication) => {
-      saveOrUpdateRequests.push(
-        saveOrUpdateResourceRequest(makeMedicationResource(encounterId, patient.id!, medication, 'current-medication')),
-      );
+      chartResources.push(makeMedicationResource(authorized.encounterId, patientId, medication, 'current-medication'));
     });
 
     // convert Allergy [] to AllergyIntolerance [] and preserve FHIR resource IDs
     allergies?.forEach((allergy) => {
-      saveOrUpdateRequests.push(
-        saveOrUpdateResourceRequest(makeAllergyResource(encounterId, patient.id!, allergy, 'known-allergy')),
-      );
+      chartResources.push(makeAllergyResource(authorized.encounterId, patientId, allergy, 'known-allergy'));
     });
 
     procedures?.forEach((procedure) => {
-      saveOrUpdateRequests.push(
-        saveOrUpdateResourceRequest(makeProcedureResource(encounterId, patient.id!, procedure, 'surgical-history')),
-      );
+      chartResources.push(makeProcedureResource(authorized.encounterId, patientId, procedure, 'surgical-history'));
     });
 
     if (proceduresNote) {
       // convert Procedure to Procedure (FHIR) and preserve FHIR resource IDs
-      saveOrUpdateRequests.push(
-        saveOrUpdateResourceRequest(
-          makeProcedureResource(encounterId, patient.id!, proceduresNote, 'surgical-history-note'),
-        ),
+      chartResources.push(
+        makeProcedureResource(authorized.encounterId, patientId, proceduresNote, 'surgical-history-note'),
       );
     }
 
     if (observations) {
       // convert Ovservation to Observation (FHIR) [] and preserve FHIR resource IDs
 
-      saveOrUpdateRequests.push(
-        saveOrUpdateResourceRequest(
-          makeObservationResource(encounterId, patient.id!, observations, 'additional-question'),
-        ),
+      chartResources.push(
+        makeObservationResource(authorized.encounterId, patientId, observations, 'additional-question'),
       );
     }
 
@@ -142,10 +130,20 @@ export const index = async (input: ZambdaInput): Promise<APIGatewayProxyResult> 
         );
       }
 
-      saveOrUpdateRequests.push(
-        saveOrUpdateResourceRequest(makeExamObservationResource(encounterId, patient.id!, element, snomedCode)),
-      );
+      chartResources.push(makeExamObservationResource(authorized.encounterId, patientId, element, snomedCode));
     });
+
+    const encounterResourceIds = await getEncounterChartResourceIds(
+      chartResources.map((resource) => ({
+        resourceType: resource.resourceType as ChartResourceType,
+        resourceId: resource.id,
+      })),
+      authorized,
+      fhirClient,
+    );
+    const saveOrUpdateRequests: (BatchInputPostRequest | BatchInputPutRequest)[] = chartResources.map((resource) =>
+      saveOrUpdateResourceRequest(resource, encounterResourceIds),
+    );
 
     console.log('Starting a transaction update of chart data...');
     const transactionBundle = await fhirClient.transactionRequest({
@@ -153,7 +151,7 @@ export const index = async (input: ZambdaInput): Promise<APIGatewayProxyResult> 
     });
     console.log('Updated chart data as a transaction');
 
-    const output = validateBundleAndExtractSavedChartData(transactionBundle, patient.id!);
+    const output = validateBundleAndExtractSavedChartData(transactionBundle, patientId);
 
     return {
       body: JSON.stringify(output),
@@ -161,6 +159,9 @@ export const index = async (input: ZambdaInput): Promise<APIGatewayProxyResult> 
     };
   } catch (error) {
     console.log(error);
+    if (error instanceof ChartAccessDeniedError) {
+      return { body: JSON.stringify({ message: error.message }), statusCode: 403 };
+    }
     return {
       body: JSON.stringify({ message: 'Error saving encounter data...' }),
       statusCode: 500,
