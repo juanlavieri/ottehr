@@ -31,6 +31,7 @@ import {
   getRelatedPersonsForPhoneNumber,
   getUser,
   userHasAccessToPatient,
+  userIsStaff,
 } from '../shared/auth';
 import { DATETIME_FULL_NO_YEAR } from '../shared';
 import { AuditableZambdaEndpoints, createAuditEvent } from '../shared/userAuditLog';
@@ -67,7 +68,7 @@ export const index = async (input: ZambdaInput): Promise<APIGatewayProxyResult> 
     // Step 1: Validate input
     console.log('getting user');
     const user = await getUser(input.headers.Authorization.replace('Bearer ', ''), input.secrets);
-    const isEHRUser = !user.name.startsWith('+');
+    const isEHRUser = userIsStaff(user);
     const validatedParameters = validateCreateAppointmentParams(input, isEHRUser);
     const { slot, location, patient, secrets, visitType, unconfirmedDateOfBirth } = validatedParameters;
     console.groupEnd();
@@ -104,6 +105,7 @@ export const index = async (input: ZambdaInput): Promise<APIGatewayProxyResult> 
       patient,
       fhirClient,
       user,
+      isEHRUser,
       secrets,
       visitType,
       unconfirmedDateOfBirth,
@@ -133,6 +135,7 @@ export async function createAppointment(
   patient: PatientInfo,
   fhirClient: FhirClient,
   user: User,
+  isEHRUser: boolean,
   secrets: Secrets | null,
   visitType: VisitType,
   unconfirmedDateOfBirth: string | undefined,
@@ -148,7 +151,6 @@ export async function createAppointment(
   const patientPatchOperations: Operation[] = [];
 
   let verifiedPhoneNumber: string | undefined;
-  const isEHRUser = !user.name.startsWith('+');
 
   // if it is a returning patient
   if (patient.id) {
@@ -404,7 +406,8 @@ export async function createAppointment(
       }
       verifiedPhoneNumber = formatPhoneNumber(patient.phoneNumber);
     } else {
-      // User is patient and auth0 already appends a +1 to the phone number
+      // Patients may only link new patients to their own account, so the phone number in the body is ignored.
+      // For SMS sign-in, auth0 already appends a +1 to the phone number
       verifiedPhoneNumber = user.name;
     }
     const userResource = await createUserResourcesForPatient(fhirClient, fhirPatient.id, verifiedPhoneNumber);
