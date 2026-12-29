@@ -1,8 +1,9 @@
 import { BatchInputGetRequest } from '@zapehr/sdk';
 import { APIGatewayProxyResult } from 'aws-lambda';
 import { Bundle, FhirResource } from 'fhir/r4';
-import { getAuth0Token as getM2MClientToken, getPatientEncounter } from '../shared';
-import { createFhirClient } from '../shared/helpers';
+import { getAuth0Token as getM2MClientToken } from '../shared';
+import { ChartAccessDeniedError, getAuthorizedChartEncounter, getUserToken } from '../shared/chart-data-access';
+import { createAppClient, createFhirClient } from '../shared/helpers';
 import { ZambdaInput } from '../types';
 import { convertSearchResultsToResponse, createFindResourceRequest } from './helpers';
 import { validateRequestParameters } from './validateRequestParameters';
@@ -27,17 +28,11 @@ export const index = async (input: ZambdaInput): Promise<APIGatewayProxyResult> 
 
     const fhirClient = createFhirClient(m2mtoken, secrets);
 
-    // 0. get encounter
-    console.log(`Getting encounter ${encounterId}`);
-    const patientEncounter = await getPatientEncounter(encounterId, fhirClient);
-    const encounter = patientEncounter.encounter;
-    if (encounter === undefined) throw new Error(`Encounter with ID ${encounterId} must exist... `);
-    console.log(`Got encounter with id ${encounter.id}`);
-
-    // 1. get patient from encounter
-    const patient = patientEncounter.patient;
-    if (patient === undefined) throw new Error(`Encounter  ${encounter.id} must be associated with a patient... `);
-    console.log(`Got patient with id ${patient.id}`);
+    // 0. get encounter and patient the caller is authorized to chart
+    console.log(`Authorizing access to encounter ${encounterId}`);
+    const userAppClient = createAppClient(getUserToken(input), secrets);
+    const { encounter, patient } = await getAuthorizedChartEncounter(encounterId, fhirClient, userAppClient);
+    console.log(`Got encounter with id ${encounter.id} for patient ${patient.id}`);
 
     const chartDataRequests: BatchInputGetRequest[] = [];
     chartDataRequests.push(createFindResourceRequest(patient.id!, 'AllergyIntolerance', 'patient'));
@@ -67,6 +62,9 @@ export const index = async (input: ZambdaInput): Promise<APIGatewayProxyResult> 
     };
   } catch (error) {
     console.log(error);
+    if (error instanceof ChartAccessDeniedError) {
+      return { body: JSON.stringify({ message: error.message }), statusCode: 403 };
+    }
     return {
       body: JSON.stringify({ message: 'Error saving encounter data...' }),
       statusCode: 500,
