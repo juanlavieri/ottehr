@@ -8,6 +8,39 @@ export async function topLevelCatch(zambda: string, error: any, secrets: Secrets
   await sendErrors(zambda, error, secrets);
 }
 
+const getSlackWebhookUrl = (secrets: Secrets | null): string | undefined => {
+  const url = secrets != null ? secrets[SecretsKeys.SLACK_WEBHOOK_URL] : process.env[SecretsKeys.SLACK_WEBHOOK_URL];
+  return url || undefined;
+};
+
+// Error text and serialized fields can carry request bodies, tokens and patient data,
+// so only the error's class name is posted; full details stay in the zambda logs.
+const describeErrorType = (error: any): string => {
+  const name = error instanceof Error ? error.constructor?.name || error.name : typeof error;
+  return /^[\w.]{1,64}$/.test(name) ? name : 'Unknown';
+};
+
+const sendSlackAlert = async (
+  zambda: string,
+  error: any,
+  environment: string,
+  secrets: Secrets | null,
+): Promise<void> => {
+  const url = getSlackWebhookUrl(secrets);
+  if (!url) {
+    console.warn(`${SecretsKeys.SLACK_WEBHOOK_URL} is not set, skipping Slack error alert`);
+    return;
+  }
+
+  console.log('Sending error message to Slack');
+  await fetch(url, {
+    method: 'POST',
+    body: JSON.stringify({
+      text: `Alert in ${environment} zambda ${zambda}: ${describeErrorType(error)}. See the zambda logs for details.`,
+    }),
+  });
+};
+
 const sendErrors = async (zambda: string, error: any, secrets: Secrets | null): Promise<void> => {
   const ENVIRONMENT = getSecret(SecretsKeys.ENVIRONMENT, secrets);
   // Only fires in staging and production
@@ -15,20 +48,7 @@ const sendErrors = async (zambda: string, error: any, secrets: Secrets | null): 
     return;
   }
 
-  console.log('Sending error message to Slack');
-  // const notification = ENVIRONMENT === 'production' ? '@channel' : '@ottehr-devs';
-  const notification = 'todo';
-  const url =
-    ENVIRONMENT === 'production'
-      ? 'https://hooks.slack.com/services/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'
-      : 'https://hooks.slack.com/services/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';
-  await fetch(url, {
-    method: 'POST',
-    body: JSON.stringify({
-      text: `${notification} Alert in ${ENVIRONMENT} zambda ${zambda}.\n\n${error}\n\n${JSON.stringify(error)}`,
-      link_names: true,
-    }),
-  });
+  await sendSlackAlert(zambda, error, ENVIRONMENT, secrets);
 
   const SENDGRID_API_KEY = getSecret(SecretsKeys.SENDGRID_API_KEY, secrets);
   const SENDGRID_ERROR_EMAIL_TEMPLATE_ID = getSecret(SecretsKeys.URGENT_CARE_SENDGRID_ERROR_EMAIL_TEMPLATE_ID, secrets);
