@@ -23,7 +23,7 @@ import {
   topLevelCatch,
 } from 'ottehr-utils';
 import { createFhirClient, getAppointmentConfirmationMessage } from '../../../../../utils/lib/helpers/helpers';
-import { getUser } from '../../shared/auth';
+import { getUser, isStaffUser } from '../../shared/auth';
 import { sendConfirmationEmail, sendMessage } from '../../shared/communication';
 import { getPatientResource } from '../../shared/fhir';
 import { userHasAccessToPatient } from '../../shared/patients';
@@ -37,7 +37,7 @@ import {
 } from '../../shared';
 import { checkOrCreateToken } from '../lib/utils';
 import { validateCreateAppointmentParams } from './validateRequestParameters';
-import { getConversationSIDForApptParticipants } from './logic/conversation';
+import { getConversationSIDForApptParticipants, getPhoneNumberForNewPatient } from './logic/conversation';
 
 // Lifting up value to outside of the handler allows it to stay in memory across warm lambda invocations
 let zapehrToken: string;
@@ -130,6 +130,7 @@ export async function createAppointment(
   let maybeFhirPatient: Patient | undefined = undefined;
   let updatePatientRequest: BatchInputRequest | undefined = undefined;
   let createPatientRequest: BatchInputPostRequest | undefined = undefined;
+  let patientPhoneNumber: string | undefined = undefined;
 
   // if it is a returning patient
   if (patient.id) {
@@ -138,6 +139,7 @@ export async function createAppointment(
 
     updatePatientRequest = await creatingPatientUpdateRequest(patient, maybeFhirPatient);
   } else {
+    patientPhoneNumber = getPhoneNumberForNewPatient(patient, user);
     createPatientRequest = await creatingPatientCreateRequest(patient, user);
   }
 
@@ -182,6 +184,7 @@ export async function createAppointment(
     patient,
     fhirPatient,
     user,
+    patientPhoneNumber,
     secrets,
     zapehrToken,
   );
@@ -406,11 +409,8 @@ async function creatingPatientCreateRequest(
     ];
   }
   if (patient.emailUser === 'Patient') {
-    // if the user is the staff, which happens when using the add-patient page,
-    // user.name will not be a phone number, like it would be for a patient. In this
-    // case, we must insert the patient's phone number using patient.phoneNumber
-    // we use .startsWith('+') because the user's phone number will start with "+"
-    if (!user.name.startsWith('+')) {
+    // staff using the add-patient page supply the patient's phone number
+    if (isStaffUser(user)) {
       patientResource.telecom = [
         {
           system: 'email',

@@ -11,6 +11,7 @@ import {
   getRelatedPersonsForPhoneNumber,
   getVirtualServiceResourceExtension,
 } from 'ottehr-utils';
+import { isStaffUser } from '../../../shared/auth';
 import {
   addParticipantsToConversation,
   addRelatedPersonToEncounter,
@@ -30,19 +31,22 @@ export async function getConversationSIDForApptParticipants(
   patientInfo: PatientInfo,
   fhirPatient: Patient,
   user: User,
+  patientPhoneNumber: string | undefined,
   secrets: Secrets | null,
   zapehrToken: string,
 ): Promise<string | undefined> {
   console.log('Getting/creating conversation sid for appointment.');
   console.log('patient info: ' + JSON.stringify(patientInfo));
   let conversationSID: string | undefined = undefined;
-  let patientNumberToText: string | undefined = undefined;
 
   if (!patientInfo.id && fhirPatient.id) {
     console.log('New patient');
+    if (!patientPhoneNumber) {
+      throw new Error('No phone number found for new patient');
+    }
+    const patientNumberToText = patientPhoneNumber;
     // If it is a new patient, create a RelatedPerson resource for the Patient
     // and create a Person resource if there is not one for the account
-    patientNumberToText = checkUserPhoneNumber(patientInfo, user);
     const userResource = await createUserResourcesForPatient(fhirClient, fhirPatient.id, patientNumberToText);
     const relatedPerson = userResource.relatedPerson;
     const person = userResource.person;
@@ -56,8 +60,7 @@ export async function getConversationSIDForApptParticipants(
         relatedPerson,
         secrets,
         person,
-        user,
-        patientInfo,
+        patientNumberToText,
         zapehrToken,
       );
     } else {
@@ -78,8 +81,7 @@ export async function createZapEhrConversationForNewUser(
   relatedPerson: RelatedPerson,
   secrets: Secrets | null,
   person: Person,
-  user: User,
-  patient: PatientInfo,
+  phoneNumber: string,
   zapehrToken: string,
 ): Promise<string | undefined> {
   if (!(person && person.id)) return undefined;
@@ -113,8 +115,7 @@ export async function createZapEhrConversationForNewUser(
         encounter,
         deviceId,
         person,
-        user,
-        patient,
+        phoneNumber,
       );
       if (!addParticipantsResponse.ok) {
         const errorMessage = 'Error adding participants to conversation';
@@ -199,23 +200,23 @@ function getConversationSIDFromEncounter(encounter: Encounter): string | undefin
   return conversationSID;
 }
 
-function checkUserPhoneNumber(patient: PatientInfo, user: User): string {
-  let patientNumberToText: string | undefined = undefined;
+// SMS sign-in sets user.name to the verified phone number; auth0 already appends the +1
+const PHONE_USER_NAME_REGEX = /^\+\d{10,15}$/;
 
-  // If the user is staff, which happens when using the add-patient page,
-  // user.name will not be a phone number, like it would be for a patient. In this
-  // case, we must insert the patient's phone number using patient.phoneNumber
-  // we use .startsWith('+') because the user's phone number will start with "+"
-  const isEHRUser = !user.name.startsWith('+');
-  if (isEHRUser) {
-    // User is staff
+/**
+ * Returns the phone number whose account (Person) a new patient is linked to.
+ * Staff booking from the EHR's add-patient page supply the patient's phone number.
+ * Patients can only link new patients to the phone number they signed in with.
+ */
+export function getPhoneNumberForNewPatient(patient: PatientInfo, user: User): string {
+  if (isStaffUser(user)) {
     if (!patient.phoneNumber) {
       throw new Error('No phone number found for patient');
     }
-    patientNumberToText = formatPhoneNumber(patient.phoneNumber);
-  } else {
-    // User is patient and auth0 already appends a +1 to the phone number
-    patientNumberToText = user.name;
+    return formatPhoneNumber(patient.phoneNumber);
   }
-  return patientNumberToText;
+  if (!PHONE_USER_NAME_REGEX.test(user.name)) {
+    throw new Error('User must sign in with a phone number to add a new patient');
+  }
+  return user.name;
 }

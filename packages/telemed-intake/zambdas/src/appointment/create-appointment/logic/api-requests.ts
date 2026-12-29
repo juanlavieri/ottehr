@@ -1,6 +1,5 @@
-import { FhirClient, User } from '@zapehr/sdk';
+import { FhirClient } from '@zapehr/sdk';
 import { Encounter, Person, RelatedPerson, Resource } from 'fhir/r4';
-import { PatientInfo } from 'ottehr-utils';
 
 export const createEncounterForConversation = async (
   fhirClient: FhirClient,
@@ -65,8 +64,7 @@ export const addParticipantsToConversation = async (
   encounter: Encounter,
   deviceID: string,
   person: Person,
-  user: User,
-  patient: PatientInfo,
+  phoneNumber: string,
 ): Promise<Response> => {
   return await fetch(`${projectApiURL}/messaging/conversation/${conversationSID}/participant`, {
     method: 'POST',
@@ -83,9 +81,7 @@ export const addParticipantsToConversation = async (
         {
           participantReference: `Person/${person.id}`,
           channel: 'sms',
-          phoneNumber: user.name.startsWith('+')
-            ? person.telecom?.find((telecomTemp) => telecomTemp.system === 'phone')?.value
-            : patient.phoneNumber,
+          phoneNumber,
         },
       ],
     }),
